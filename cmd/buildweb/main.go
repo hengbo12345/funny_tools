@@ -13,12 +13,23 @@ import (
 	"time"
 )
 
-var jsModuleOrder = []string{
+var vaultModuleOrder = []string{
 	"i18n.js",
 	"crypto.js",
 	"vault.js",
 	"fileio.js",
 	"security.js",
+	"app.js",
+}
+
+var toolboxModuleOrder = []string{
+	filepath.Join("vendor", "qrcode.js"),
+	filepath.Join("lib", "algorithms.js"),
+	filepath.Join("lib", "dom.js"),
+	filepath.Join("tools", "encode_tools.js"),
+	filepath.Join("tools", "text_tools.js"),
+	filepath.Join("tools", "crypto_tools.js"),
+	filepath.Join("tools", "convert_tools.js"),
 	"app.js",
 }
 
@@ -47,29 +58,106 @@ var forbiddenJSPatterns = []string{
 }
 
 type buildConfig struct {
-	srcDir    string
-	outPath   string
-	commit    string
-	buildDate string
+	srcDir      string
+	outPath     string
+	commit      string
+	buildDate   string
+	moduleOrder []string
 }
 
 func main() {
-	cfg := buildConfig{}
-	flag.StringVar(&cfg.srcDir, "src", filepath.Join("web", "src"), "source directory for offline web UI")
-	flag.StringVar(&cfg.outPath, "out", filepath.Join("dist", "passportvault.html"), "output single-file HTML path")
-	flag.StringVar(&cfg.commit, "commit", "", "commit ID embedded in the bundle")
-	flag.StringVar(&cfg.buildDate, "build-date", "", "build timestamp embedded in the bundle")
+	var target string
+	var srcDir string
+	var outPath string
+	var commit string
+	var buildDate string
+
+	flag.StringVar(&target, "target", "all", "build target: all, vault, or toolbox")
+	flag.StringVar(&srcDir, "src", "", "source directory override (single target only)")
+	flag.StringVar(&outPath, "out", "", "output HTML path override (single target only)")
+	flag.StringVar(&commit, "commit", "", "commit ID embedded in the bundle")
+	flag.StringVar(&buildDate, "build-date", "", "build timestamp embedded in the bundle")
 	flag.Parse()
 
-	size, err := buildWebBundle(cfg)
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "Error:", err)
+	explicitTarget := false
+	flag.Visit(func(f *flag.Flag) {
+		if f.Name == "target" {
+			explicitTarget = true
+		}
+	})
+
+	if !explicitTarget && (srcDir != "" || outPath != "") {
+		target = "vault"
+	}
+
+	var jobs []buildConfig
+	switch target {
+	case "vault":
+		jobs = []buildConfig{resolveVaultConfig(srcDir, outPath, commit, buildDate)}
+	case "toolbox":
+		jobs = []buildConfig{resolveToolboxConfig(srcDir, outPath, commit, buildDate)}
+	case "all":
+		if srcDir != "" || outPath != "" {
+			fmt.Fprintln(os.Stderr, "Error: -src and -out require -target vault or -target toolbox")
+			os.Exit(1)
+		}
+		jobs = []buildConfig{
+			resolveVaultConfig("", "", commit, buildDate),
+			resolveToolboxConfig("", "", commit, buildDate),
+		}
+	default:
+		fmt.Fprintf(os.Stderr, "Error: unknown target %q (expected all, vault, or toolbox)\n", target)
 		os.Exit(1)
 	}
-	fmt.Printf("Built %s (%d bytes) — static security audit PASSED\n", cfg.outPath, size)
+
+	for _, cfg := range jobs {
+		size, err := buildWebBundle(cfg)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "Error:", err)
+			os.Exit(1)
+		}
+		fmt.Printf("Built %s (%d bytes) — static security audit PASSED\n", cfg.outPath, size)
+	}
+}
+
+func resolveVaultConfig(srcDir, outPath, commit, buildDate string) buildConfig {
+	if srcDir == "" {
+		srcDir = filepath.Join("web", "src")
+	}
+	if outPath == "" {
+		outPath = filepath.Join("dist", "passportvault.html")
+	}
+	return buildConfig{
+		srcDir:      srcDir,
+		outPath:     outPath,
+		commit:      commit,
+		buildDate:   buildDate,
+		moduleOrder: vaultModuleOrder,
+	}
+}
+
+func resolveToolboxConfig(srcDir, outPath, commit, buildDate string) buildConfig {
+	if srcDir == "" {
+		srcDir = filepath.Join("web", "toolbox")
+	}
+	if outPath == "" {
+		outPath = filepath.Join("dist", "toolbox.html")
+	}
+	return buildConfig{
+		srcDir:      srcDir,
+		outPath:     outPath,
+		commit:      commit,
+		buildDate:   buildDate,
+		moduleOrder: toolboxModuleOrder,
+	}
 }
 
 func buildWebBundle(cfg buildConfig) (int, error) {
+	modules := cfg.moduleOrder
+	if len(modules) == 0 {
+		modules = vaultModuleOrder
+	}
+
 	indexPath := filepath.Join(cfg.srcDir, "index.html")
 	cssPath := filepath.Join(cfg.srcDir, "styles.css")
 
@@ -84,7 +172,7 @@ func buildWebBundle(cfg buildConfig) (int, error) {
 
 	var jsBuf strings.Builder
 	jsBuf.WriteString("(() => {\n'use strict';\n")
-	for _, mod := range jsModuleOrder {
+	for _, mod := range modules {
 		modPath := filepath.Join(cfg.srcDir, mod)
 		raw, err := os.ReadFile(modPath)
 		if err != nil {
@@ -92,7 +180,7 @@ func buildWebBundle(cfg buildConfig) (int, error) {
 		}
 		stripped := stripModuleSyntax(string(raw))
 		jsBuf.WriteString("\n// === ")
-		jsBuf.WriteString(mod)
+		jsBuf.WriteString(filepath.ToSlash(mod))
 		jsBuf.WriteString(" ===\n")
 		jsBuf.WriteString(stripped)
 		if !strings.HasSuffix(stripped, "\n") {

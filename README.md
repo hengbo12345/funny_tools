@@ -112,21 +112,27 @@ Remove-Item Env:\PASSPORTVAULT_PASSWORD
 
 The code is split so `internal/vault` owns encryption, file format, and entry operations, while `cmd/passportvault` owns CLI behavior.
 
-## Offline Web Version
+## Offline Web Suite
 
-An offline, zero-dependency single-file HTML interface is available in `web/src/` and builds into `dist/passportvault.html`:
+Two security-tiered, zero-dependency single-file HTML apps are built from `web/` into `dist/`:
 
 ```bash
-go run ./cmd/buildweb
+go run ./cmd/buildweb -target all
 ```
 
-- **100% format compatible**: Opens and saves `passport-vault-go.dat` (including optional Key Files) interchangeably with the Go CLI.
-- **Zero-persistence**: Runs strictly in memory using native hardware-accelerated WebCrypto (`PBKDF2-HMAC-SHA256` + `AES-256-GCM`) with no cookies, `localStorage`, `sessionStorage`, or `IndexedDB`.
-- **Hardened runtime**: Strict CSP (`default-src 'none'`), zero `innerHTML`, non-extractable `CryptoKey`, idle auto-lock (encrypting unsaved edits before clearing memory), tab-switch privacy shield, and 30-second clipboard auto-clear.
-- **Interactive workbench**: Two-column layout, instant search, unbiased password generator, Key File generator, light/dark themes, and bilingual (ZH/EN) UI.
+1. **Passport Vault (`dist/passportvault.html`, from `web/src/`)**
+   - **100% format compatible**: Opens and saves `passport-vault-go.dat` (including optional Key Files) interchangeably with the Go CLI.
+   - **Zero-persistence**: Runs strictly in memory using native hardware-accelerated WebCrypto (`PBKDF2-HMAC-SHA256` + `AES-256-GCM`) with no cookies, `localStorage`, `sessionStorage`, or `IndexedDB`.
+   - **Hardened runtime**: Strict CSP (`default-src 'none'`), zero `innerHTML`, non-extractable `CryptoKey`, idle auto-lock (encrypting unsaved edits before clearing memory), tab-switch privacy shield, and 30-second clipboard auto-clear.
+   - **Interactive workbench**: Two-column layout, instant search, unbiased password generator, Key File generator, light/dark themes, and bilingual (ZH/EN) UI.
 
-Run the Go ↔ WebCrypto interop test suite (requires Node 22+):
+2. **Offline Dev Toolbox (`dist/toolbox.html`, from `web/toolbox/`)**
+   - **Isolated companion**: Kept in a separate HTML/JS origin/tab from Passport Vault so daily developer utilities never share memory or TCB with unlocked credentials (with a quick link to open `./passportvault.html` in a separate tab).
+   - **13 built-in offline tools**: URL, Base64/Base64URL, Base52, JSON Formatter, Offline JWT Decoder, ReDoS-protected Regex Tester (Blob Worker with 2s timeout), Line/Inline Text Diff, ASCII Lookup & Table, 2MB Chunked Streaming MD5 + SHA-1/256/512 Hash, QR Code PNG Generator, UUID v4/v7 & NanoID Generator, Timestamp/Timezone Converter, and BigInt Radix & Color Converter.
+   - **Productivity & zero-persistence**: Global `Ctrl+K` command palette, cross-tool "Send To" piping, strict CSP, zero `innerHTML`, and zero browser storage writes.
+
+Run all web interop and toolbox tests (requires Node 22+):
 
 ```bash
-node --test web/tests/interop_test.mjs
+node --test web/tests/interop_test.mjs web/tests/toolbox_test.mjs
 ```
