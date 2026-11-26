@@ -110,4 +110,23 @@ Remove-Item Env:\PASSPORTVAULT_PASSWORD
 
 ## Future Plan
 
-The code is split so `internal/vault` owns encryption, file format, and entry operations, while `cmd/passportvault` owns CLI behavior. A future TUI can reuse the same vault package without changing the file format.
+The code is split so `internal/vault` owns encryption, file format, and entry operations, while `cmd/passportvault` owns CLI behavior.
+
+## Offline Web Version
+
+An offline, zero-dependency single-file HTML interface is available in `web/src/` and builds into `dist/passportvault.html`:
+
+```bash
+go run ./cmd/buildweb
+```
+
+- **100% format compatible**: Opens and saves `passport-vault-go.dat` (including optional Key Files) interchangeably with the Go CLI.
+- **Zero-persistence**: Runs strictly in memory using native hardware-accelerated WebCrypto (`PBKDF2-HMAC-SHA256` + `AES-256-GCM`) with no cookies, `localStorage`, `sessionStorage`, or `IndexedDB`.
+- **Hardened runtime**: Strict CSP (`default-src 'none'`), zero `innerHTML`, non-extractable `CryptoKey`, idle auto-lock (encrypting unsaved edits before clearing memory), tab-switch privacy shield, and 30-second clipboard auto-clear.
+- **Interactive workbench**: Two-column layout, instant search, unbiased password generator, Key File generator, light/dark themes, and bilingual (ZH/EN) UI.
+
+Run the Go ↔ WebCrypto interop test suite (requires Node 22+):
+
+```bash
+node --test web/tests/interop_test.mjs
+```
