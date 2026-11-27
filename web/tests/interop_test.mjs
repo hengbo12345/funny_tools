@@ -30,6 +30,7 @@ import {
   serializeVaultPlaintext
 } from '../src/vault.js';
 import { MESSAGES, t } from '../src/i18n.js';
+import { resolveUnlockSource, resolveLockedEnvelopeState } from '../src/app.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -334,6 +335,80 @@ test('Unit tests: vault CRUD, search index, password generator, i18n parity', ()
   assert.deepEqual(zhKeys, enKeys);
   assert.equal(t('zh', 'searchCount', { count: 5 }), '共 5 条');
   assert.equal(t('en', 'searchCount', { count: 5 }), '5 entries');
+});
+
+test('Lock state retains encrypted envelope without requiring file re-pick', async () => {
+  const master = 'LockKeepFile!2026';
+  const v = createEmptyVault();
+  addVaultEntry(v, {
+    name: 'GitLab',
+    username: 'dev@example.com',
+    password: 'Gl!Password123',
+    notes: 'clean lock'
+  });
+
+  const cleanEnc = await encryptVault(serializeVaultPlaintext(v), master, null);
+
+  // Clean lock: keeps lastEnvelope in lockedEnvelope even after loadedRawText was cleared
+  const cleanLock = resolveLockedEnvelopeState({
+    isDirty: false,
+    pendingEnvelope: null,
+    lastEnvelope: cleanEnc.envelope
+  });
+  assert.equal(cleanLock.pendingLockedEnvelope, null);
+  assert.equal(cleanLock.lockedEnvelope, cleanEnc.envelope);
+
+  const cleanSource = resolveUnlockSource({
+    pendingLockedEnvelope: cleanLock.pendingLockedEnvelope,
+    loadedRawText: '',
+    lockedEnvelope: cleanLock.lockedEnvelope
+  });
+  assert.equal(cleanSource, cleanEnc.envelope);
+
+  const unlockedClean = await decryptVaultEnvelope(cleanSource, master, null);
+  assert.equal(unlockedClean.vault.entries.length, 1);
+  assert.equal(unlockedClean.vault.entries[0].name, 'GitLab');
+
+  // Dirty lock: keeps pendingLockedEnvelope and clears lockedEnvelope
+  addVaultEntry(v, {
+    name: 'PendingEntry',
+    username: 'u2',
+    password: 'p2',
+    notes: 'dirty lock'
+  });
+  const pendingEnc = await encryptVaultWithBaseKey(serializeVaultPlaintext(v), cleanEnc.baseKey, false);
+  const dirtyLock = resolveLockedEnvelopeState({
+    isDirty: true,
+    pendingEnvelope: pendingEnc.envelope,
+    lastEnvelope: cleanEnc.envelope
+  });
+  assert.equal(dirtyLock.pendingLockedEnvelope, pendingEnc.envelope);
+  assert.equal(dirtyLock.lockedEnvelope, null);
+
+  const dirtySource = resolveUnlockSource({
+    pendingLockedEnvelope: dirtyLock.pendingLockedEnvelope,
+    loadedRawText: '',
+    lockedEnvelope: dirtyLock.lockedEnvelope
+  });
+  assert.equal(dirtySource, pendingEnc.envelope);
+
+  // Freshly loaded raw text takes precedence over stale lockedEnvelope, and empty returns null
+  assert.equal(
+    resolveUnlockSource({
+      pendingLockedEnvelope: null,
+      loadedRawText: '{"fresh":true}',
+      lockedEnvelope: cleanEnc.envelope
+    }),
+    '{"fresh":true}'
+  );
+  assert.equal(
+    resolveUnlockSource({
+      pendingLockedEnvelope: null,
+      loadedRawText: '',
+      lockedEnvelope: null
+    }),
+    null
+  );
 });
 
 test('Bundled single-file dist/passportvault.html syntax & security audit', async () => {

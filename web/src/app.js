@@ -162,6 +162,23 @@ function clearBytes(u8) {
   }
 }
 
+export function resolveUnlockSource({ pendingLockedEnvelope, loadedRawText, lockedEnvelope }) {
+  return pendingLockedEnvelope || loadedRawText || lockedEnvelope || null;
+}
+
+export function resolveLockedEnvelopeState({ isDirty, pendingEnvelope, lastEnvelope }) {
+  if (isDirty && pendingEnvelope) {
+    return {
+      pendingLockedEnvelope: pendingEnvelope,
+      lockedEnvelope: null
+    };
+  }
+  return {
+    pendingLockedEnvelope: null,
+    lockedEnvelope: lastEnvelope || null
+  };
+}
+
 export function bootstrapApp() {
   const root = document.getElementById('app');
   if (!root) return;
@@ -188,8 +205,9 @@ export function bootstrapApp() {
     createKeyFileName: '',
     createKeyFileBytes: null,
 
-    // Pending encrypted unsaved edits when locked while dirty
+    // Pending encrypted unsaved edits when locked while dirty, or retained encrypted envelope when clean
     pendingLockedEnvelope: null,
+    lockedEnvelope: null,
 
     // Unlocked vault state (strictly in memory)
     vault: null,
@@ -366,33 +384,67 @@ export function bootstrapApp() {
     state.mobileDetailOpen = false;
   }
 
+  function clearLoadedPortalFile() {
+    state.pendingLockedEnvelope = null;
+    state.lockedEnvelope = null;
+    state.isDirty = false;
+    state.loadedHeader = null;
+    state.loadedFileName = '';
+    state.loadedRawText = '';
+    state.fileHandle = null;
+    state.openShowOptionalKeyFile = false;
+    clearBytes(state.openKeyFileBytes);
+    state.openKeyFileBytes = null;
+    state.openKeyFileName = '';
+    state.portalError = '';
+  }
+
   async function lockVault(isIdle = false) {
     if (state.screen !== 'unlocked') return;
-    if (state.isDirty && state.vault && state.baseKey) {
+    const currentEnvelope = state.lastEnvelope;
+    const hadDirty = state.isDirty;
+    let pendingEnvelope = null;
+    if (hadDirty && state.vault && state.baseKey) {
       try {
         const plainObj = serializeVaultPlaintext(state.vault);
         const { envelope } = await encryptVaultWithBaseKey(plainObj, state.baseKey, state.usesKeyFile);
-        state.pendingLockedEnvelope = envelope;
-        state.loadedRawText = '';
-        state.loadedHeader = inspectEnvelopeHeader(envelope);
+        pendingEnvelope = envelope;
       } catch {
         // Best-effort encrypt-before-lock
+        pendingEnvelope = null;
       }
-    } else {
-      state.pendingLockedEnvelope = null;
     }
 
-    const hadDirty = state.isDirty;
+    const lockedState = resolveLockedEnvelopeState({
+      isDirty: hadDirty,
+      pendingEnvelope,
+      lastEnvelope: currentEnvelope
+    });
+    state.pendingLockedEnvelope = lockedState.pendingLockedEnvelope;
+    state.lockedEnvelope = lockedState.lockedEnvelope;
+    state.loadedRawText = '';
+    const activeEnvelope = state.pendingLockedEnvelope || state.lockedEnvelope;
+    const header = activeEnvelope ? inspectEnvelopeHeader(activeEnvelope) : null;
+    state.loadedHeader = header && header.ok ? header : null;
+    state.openShowOptionalKeyFile = false;
+    clearBytes(state.openKeyFileBytes);
+    state.openKeyFileBytes = null;
+    state.openKeyFileName = '';
+
     wipeUnlockedMemory();
     state.screen = 'locked';
     state.portalTab = 'open';
     state.portalError = '';
-    if (!hadDirty) {
+    if (!state.pendingLockedEnvelope) {
       state.isDirty = false;
     }
     render();
+    const pwdInput = root.querySelector('input[type="password"]');
+    if (pwdInput) {
+      pwdInput.focus();
+    }
     addToast(
-      hadDirty ? tr('toastLockedDirty') : tr('toastLocked'),
+      hadDirty && state.pendingLockedEnvelope ? tr('toastLockedDirty') : tr('toastLocked'),
       isIdle && hadDirty ? 'warning' : 'info'
     );
   }
@@ -404,6 +456,11 @@ export function bootstrapApp() {
     state.createKeyFileBytes = null;
     state.loadedRawText = '';
     state.pendingLockedEnvelope = null;
+    state.lockedEnvelope = null;
+    const envHeader = envelope ? inspectEnvelopeHeader(envelope) : null;
+    if (envHeader && envHeader.ok) {
+      state.loadedHeader = envHeader;
+    }
 
     state.vault = normalizeVault(vaultObj);
     state.baseKey = baseKey;
@@ -445,6 +502,7 @@ export function bootstrapApp() {
       state.loadedFileName = fileInfo.name;
       state.loadedRawText = '';
       state.loadedHeader = null;
+      state.lockedEnvelope = null;
       state.fileHandle = null;
       render();
       return;
@@ -453,6 +511,7 @@ export function bootstrapApp() {
     state.loadedFileName = fileInfo.name;
     state.loadedRawText = fileInfo.text;
     state.loadedHeader = header;
+    state.lockedEnvelope = null;
     state.fileHandle = fileInfo.handle || null;
     state.portalError = '';
     if (!header.usesKeyFile) {
@@ -468,7 +527,7 @@ export function bootstrapApp() {
     if (state.busy) return;
     state.portalError = '';
 
-    const source = state.pendingLockedEnvelope || state.loadedRawText;
+    const source = resolveUnlockSource(state);
     if (!source) {
       state.portalError = tr('errNoFile');
       render();
@@ -739,6 +798,7 @@ export function bootstrapApp() {
 
   function renderPortal() {
     const isPending = Boolean(state.pendingLockedEnvelope);
+    const isLockedVault = Boolean(!isPending && state.lockedEnvelope);
     let openPwdInput;
     let createPwdInput;
     let createConfirmInput;
@@ -802,13 +862,28 @@ export function bootstrapApp() {
                 textContent: tr('discardPendingBtn'),
                 onClick: () => {
                   if (window.confirm(tr('errDiscardConfirm'))) {
-                    state.pendingLockedEnvelope = null;
-                    state.isDirty = false;
-                    state.loadedHeader = null;
-                    state.loadedFileName = '';
-                    state.loadedRawText = '';
+                    clearLoadedPortalFile();
                     render();
                   }
+                }
+              })
+            ])
+          ])
+        ]));
+      } else if (isLockedVault) {
+        children.push(el('div', { className: 'banner banner-accent' }, [
+          svgIcon('lock'),
+          el('div', { className: 'banner-body' }, [
+            el('div', { className: 'banner-title', textContent: tr('lockedBannerTitle') }),
+            el('div', { textContent: tr('lockedBannerDesc') }),
+            el('div', { style: { marginTop: '8px' } }, [
+              el('button', {
+                type: 'button',
+                className: 'btn btn-sm',
+                textContent: tr('switchVaultFileBtn'),
+                onClick: () => {
+                  clearLoadedPortalFile();
+                  render();
                 }
               })
             ])
@@ -879,7 +954,7 @@ export function bootstrapApp() {
               : null
           ])
         ]));
-      } else if (!isPending) {
+      } else if (!isPending && !isLockedVault) {
         children.push(el('div', { style: { marginBottom: '12px' } }, [
           el('button', {
             type: 'button',

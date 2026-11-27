@@ -41,6 +41,9 @@ export const MESSAGES = {
     pendingLockBannerTitle: '已安全锁定 · 未保存修改已加密暂存',
     pendingLockBannerDesc: '触发锁定时存在尚未写入磁盘的修改，系统已在清空内存前将其加密暂存。重新输入原主密码即可恢复工作。',
     discardPendingBtn: '放弃暂存并打开其他文件',
+    lockedBannerTitle: '金库已安全锁定',
+    lockedBannerDesc: '内存明文与密钥已清空，当前加密金库文件已保留。重新输入主密码即可解锁。',
+    switchVaultFileBtn: '打开其他金库文件',
 
     createKeyFileCheck: '启用 Key File 双因素保护（推荐高安全场景）',
     createKeyFileDesc: '启用后，打开金库必须同时提供主密码和 Key File，二者缺一不可。',
@@ -210,6 +213,9 @@ export const MESSAGES = {
     pendingLockBannerTitle: 'Locked · Unsaved Changes Encrypted in Memory',
     pendingLockBannerDesc: 'Your unsaved edits were encrypted before locking and zeroed from memory. Enter your master password to resume.',
     discardPendingBtn: 'Discard & Open Another File',
+    lockedBannerTitle: 'Vault Locked',
+    lockedBannerDesc: 'Plaintext and keys were cleared from memory while keeping the encrypted vault loaded. Re-enter your master password to unlock.',
+    switchVaultFileBtn: 'Open Another Vault File',
 
     createKeyFileCheck: 'Enable Key File two-factor protection',
     createKeyFileDesc: 'Requires both the master password and the exact Key File to unlock this vault.',
